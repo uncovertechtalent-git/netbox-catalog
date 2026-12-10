@@ -1,0 +1,20 @@
+name: check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: unit tests (standard library only)
+        run: python3 -m unittest discover -s tests -v
+      - name: no house names in the generic repo
+        run: |
+          ! grep -rnE '192\.168\.|lan\.scoetzee|scoetzee\.de' --exclude-dir=.git .

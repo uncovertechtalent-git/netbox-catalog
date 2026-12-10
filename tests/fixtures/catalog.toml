@@ -1,0 +1,8 @@
+[netbox]
+url = "https://netbox.example.internal"
+[hosts]
+server1 = "S1"
+[portal]
+file = "status.toml"
+[portal.rows.Files]
+log = "(?i)files"

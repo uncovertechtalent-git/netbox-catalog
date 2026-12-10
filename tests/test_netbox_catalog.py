@@ -1,0 +1,105 @@
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+HERE = pathlib.Path(__file__).parent
+sys.path.insert(0, str(HERE.parent))
+import netbox_catalog as nc  # noqa: E402
+
+FX = HERE / "fixtures"
+
+
+def entries():
+    cfg = nc.load_config(FX / "catalog.toml")
+    raw = json.loads((FX / "services.json").read_text())["results"]
+    return nc.normalise(raw, cfg)
+
+
+class Normalise(unittest.TestCase):
+    def test_fields_and_order(self):
+        es, problems = entries()
+        self.assertEqual([e["title"] for e in es], ["DNS", "Files", "Dashboards"])  # core first, then by title
+        files = es[1]
+        self.assertEqual(files["auth"], "authentik-oidc")
+        self.assertEqual(files["purpose"], "Team files and calendars")
+        self.assertEqual(files["host_label"], "S1")
+        self.assertFalse(es[2]["launcher"])
+        self.assertTrue(es[0]["launcher"])  # unset means shown
+
+    def test_incomplete_record_is_skipped_and_reported(self):
+        _, problems = entries()
+        self.assertEqual(len(problems), 1)
+        self.assertIn("service 3", problems[0])
+
+
+class Portal(unittest.TestCase):
+    def test_block_replaced_rest_kept(self):
+        es, _ = entries()
+        text = (FX / "status.toml").read_text()
+        new, problems = nc.render_portal(text, es, {"Files": {"log": "(?i)files"}})
+        doc = tomllib.loads(new)
+        apps = doc["page"][0]["section"][0]["row"]
+        self.assertEqual([r["name"] for r in apps], ["Files", "Dashboards"])
+        self.assertEqual(apps[0]["host"], "S1")
+        self.assertEqual(apps[0]["log"], "(?i)files")
+        self.assertIn("SSO login", apps[0]["desc"])
+        self.assertIn("backup files", apps[0]["desc"])
+        self.assertNotIn("check", apps[1])
+        self.assertNotIn("Stale hand-written row", new)
+        self.assertIn("Hand row outside the markers", new)
+        self.assertEqual(problems, ["section 'network' has catalog entries but no marker in the file; not rendered"])
+
+    def test_idempotent(self):
+        es, _ = entries()
+        once, _ = nc.render_portal((FX / "status.toml").read_text(), es, {})
+        twice, _ = nc.render_portal(once, es, {})
+        self.assertEqual(once, twice)
+
+    def test_unclosed_marker_fails(self):
+        with self.assertRaises(nc.CatalogError):
+            nc.render_portal("# BEGIN netbox-catalog apps\n", [], {})
+
+
+class Cli(unittest.TestCase):
+    def run_cli(self, *args, cwd):
+        return subprocess.run([sys.executable, str(HERE.parent / "netbox_catalog.py"), *args],
+                              cwd=cwd, capture_output=True, text=True, env={**os.environ, "NETBOX_TOKEN": ""})
+
+    def test_dry_run_does_not_write_and_write_does(self):
+        with tempfile.TemporaryDirectory() as d:
+            for f in ("catalog.toml", "status.toml"):
+                (pathlib.Path(d) / f).write_text((FX / f).read_text())
+            before = (pathlib.Path(d) / "status.toml").read_text()
+            r = self.run_cli("-c", "catalog.toml", "--from-json", str(FX / "services.json"), "portal", cwd=d)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("+    name = \"Files\"", r.stdout)
+            self.assertEqual((pathlib.Path(d) / "status.toml").read_text(), before)
+            r = self.run_cli("-c", "catalog.toml", "--from-json", str(FX / "services.json"), "portal", "--write", cwd=d)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn('name = "Files"', (pathlib.Path(d) / "status.toml").read_text())
+
+    def test_no_token_fails_closed(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "catalog.toml").write_text((FX / "catalog.toml").read_text())
+            (pathlib.Path(d) / "status.toml").write_text((FX / "status.toml").read_text())
+            r = self.run_cli("-c", "catalog.toml", "portal", "--write", cwd=d)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("no token", r.stderr)
+            self.assertEqual((pathlib.Path(d) / "status.toml").read_text(), (FX / "status.toml").read_text())
+
+    def test_token_file_mode_checked(self):
+        with tempfile.TemporaryDirectory() as d:
+            tf = pathlib.Path(d) / "token"
+            tf.write_text("x")
+            os.chmod(tf, 0o644)
+            with self.assertRaises(nc.CatalogError):
+                nc.read_token({"netbox": {"token_file": str(tf)}})
+
+
+if __name__ == "__main__":
+    unittest.main()

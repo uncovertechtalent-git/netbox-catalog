@@ -1,0 +1,15 @@
+{"count": 4, "next": null, "results": [
+ {"id": 1, "name": "app web", "ports": [8080], "comments": "Team files and calendars\nmore detail", "parent": {"name": "server1"}, "owner": {"name": "ops"},
+  "custom_fields": {"catalog_title": "Files", "catalog_url": "https://files.example.internal", "catalog_auth": {"value": "authentik-oidc", "label": "Authentik OIDC"},
+   "catalog_backup_marker": "/backups/files/LAST_OK", "catalog_health_url": "https://files.example.internal", "catalog_monitoring": "BackupStale",
+   "catalog_tier": {"value": "core", "label": "Core"}, "catalog_portal_section": {"value": "apps", "label": "Apps"}, "catalog_launcher": true}},
+ {"id": 2, "name": "dash", "ports": [3000], "comments": "", "parent": {"name": "server2"}, "owner": null,
+  "custom_fields": {"catalog_title": "Dashboards", "catalog_url": "https://dash.example.internal", "catalog_auth": {"value": "authentik-forward-auth", "label": "x"},
+   "catalog_backup_marker": "none", "catalog_health_url": null, "catalog_monitoring": null,
+   "catalog_tier": {"value": "standard", "label": "Standard"}, "catalog_portal_section": {"value": "apps", "label": "Apps"}, "catalog_launcher": false}},
+ {"id": 3, "name": "broken", "ports": [1], "comments": "", "parent": {"name": "server1"}, "owner": null,
+  "custom_fields": {"catalog_title": "", "catalog_url": null}},
+ {"id": 4, "name": "dns", "ports": [53], "comments": "Resolver", "parent": {"name": "server1"}, "owner": null,
+  "custom_fields": {"catalog_title": "DNS", "catalog_url": "https://dns.example.internal", "catalog_portal_section": {"value": "network", "label": "Network"},
+   "catalog_tier": {"value": "core", "label": "Core"}}}
+]}

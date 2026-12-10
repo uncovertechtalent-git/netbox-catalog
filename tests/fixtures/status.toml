@@ -1,0 +1,21 @@
+title = "Status"
+
+[[page]]
+id = "services"
+title = "Services"
+
+  [[page.section]]
+  title = "Apps"
+
+    # BEGIN netbox-catalog apps
+    [[page.section.row]]
+    name = "Stale hand-written row"
+    url = "https://old.example.internal"
+    # END netbox-catalog apps
+
+  [[page.section]]
+  title = "Kept"
+
+    [[page.section.row]]
+    name = "Hand row outside the markers"
+    url = "https://kept.example.internal"
