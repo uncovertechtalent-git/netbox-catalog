@@ -8,6 +8,8 @@ and writes generated blocks into the consumers' own files. Every write is a dry 
 Commands:
   catalog   print the normalised catalog as JSON
   portal    rewrite the marked blocks in a TOML status-page file (dry run unless --write)
+  heimdall  plan the launcher tiles against a Heimdall export (heimdall/export.php); print the plan,
+            and with --php FILE write the apply script (heimdall/apply.php.in filled with the plan)
 
 Standard library only (Python 3.11+). GET requests only.
 """
@@ -223,6 +225,77 @@ def write_atomic(path: str, text: str) -> None:
         raise
 
 
+# ---------------------------------------------------------------- launcher (Heimdall)
+
+def heimdall_plan(entries: list[dict], export: dict, hcfg: dict) -> tuple[dict, list[str], list[str]]:
+    """Plan launcher tiles. Generated tiles are the ones linked to the catalog tag; a tile not yet in the tag is
+    taken over only when [heimdall.adopt] names its id. Returns (plan, readable lines, problems)."""
+    slug = hcfg.get("tag_slug", "catalog")
+    title = hcfg.get("tag_title", "Catalog")
+    adopt = {k: int(v) for k, v in (hcfg.get("adopt") or {}).items()}
+    items = {int(i["id"]): i for i in export["items"]}
+    tag_id = next((i for i, it in items.items() if int(it["type"]) == 1 and it["url"] == slug), None)
+    owned = {int(link["item_id"]) for link in export["links"] if tag_id is not None and int(link["tag_id"]) == tag_id}
+    owned_by_title = {items[i]["title"]: i for i in owned if i in items and int(items[i]["type"]) == 0}
+    plan = {"tag": {"slug": slug, "title": title}, "keep": [], "update": [], "create": [], "retire": []}
+    lines, problems, used = [], [], set()
+    if tag_id is None:
+        lines.append(f"+ tag {title!r} (/tag/{slug})")
+    for e in entries:
+        if not e["launcher"]:
+            continue
+        iid = owned_by_title.get(e["title"])
+        if iid is None and e["title"] in adopt:
+            iid = adopt[e["title"]]
+            if iid not in items or int(items[iid]["type"]) != 0:
+                problems.append(f"adopt {e['title']!r}: item {iid} is not a live tile; a new one is created")
+                iid = None
+        if iid is not None and iid in used:
+            problems.append(f"item {iid} claimed twice; {e['title']!r} gets a new tile")
+            iid = None
+        if iid is None:
+            plan["create"].append({"title": e["title"], "url": e["url"]})
+            lines.append(f"+ {e['title']}  {e['url']}")
+            continue
+        used.add(iid)
+        cur = items[iid]
+        if (cur["title"], cur["url"]) == (e["title"], e["url"]):
+            plan["keep"].append(iid)
+            lines.append(f"  {e['title']}  (item {iid}, unchanged{'' if iid in owned else ', joins the tag'})")
+        else:
+            plan["update"].append({"id": iid, "title": e["title"], "url": e["url"]})
+            what = []
+            if cur["title"] != e["title"]:
+                what.append(f"title {cur['title']!r} -> {e['title']!r}")
+            if cur["url"] != e["url"]:
+                what.append(f"url {cur['url']} -> {e['url']}")
+            lines.append(f"~ item {iid}: " + "; ".join(what))
+    for iid in sorted(owned - used):
+        if iid in items and int(items[iid]["type"]) == 0:
+            plan["retire"].append(iid)
+            lines.append(f"- item {iid} {items[iid]['title']!r} (no longer in the catalog)")
+    others = [it["title"] for i, it in items.items() if int(it["type"]) == 0 and i not in used and i not in owned]
+    lines.append(f"  untouched hand-kept tiles: {len(others)}")
+    return plan, lines, problems
+
+
+def heimdall_php(plan: dict, template_path: str) -> str:
+    import base64
+    with open(template_path, encoding="utf-8") as fh:
+        tpl = fh.read()
+    blob = base64.b64encode(json.dumps(plan, ensure_ascii=False).encode()).decode()
+    return tpl.replace("__PLAN_B64__", blob)
+
+
+def read_export(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    for line in text.splitlines():
+        if line.startswith("NBC-EXPORT:"):
+            return json.loads(line[len("NBC-EXPORT:"):])
+    return json.loads(text)
+
+
 # ---------------------------------------------------------------- CLI
 
 def load_config(path: str) -> dict:
@@ -257,6 +330,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("portal")
     p.add_argument("--file", help="status-page TOML file (default: [portal] file in the config)")
     p.add_argument("--write", action="store_true", help="write the file; without it, print the diff only")
+    h = sub.add_parser("heimdall")
+    h.add_argument("--export", required=True, help="output of heimdall/export.php (the NBC-EXPORT line)")
+    h.add_argument("--php", help="write the apply script here; without it, print the plan only")
     args = ap.parse_args(argv)
 
     try:
@@ -282,6 +358,17 @@ def main(argv=None) -> int:
             else:
                 print("\n".join(diff))
                 print(f"dry run: {path} not written; add --write", file=sys.stderr)
+        elif args.cmd == "heimdall":
+            plan, lines, more = heimdall_plan(entries, read_export(args.export), cfg.get("heimdall", {}))
+            problems += more
+            print("\n".join(lines))
+            changes = len(plan["update"]) + len(plan["create"]) + len(plan["retire"])
+            if args.php:
+                tpl = os.path.join(os.path.dirname(os.path.abspath(__file__)), "heimdall", "apply.php.in")
+                write_atomic(args.php, heimdall_php(plan, tpl))
+                print(f"apply script written to {args.php} ({changes} changes); nothing sent to Heimdall", file=sys.stderr)
+            else:
+                print(f"dry run: {changes} changes planned; add --php FILE to write the apply script", file=sys.stderr)
         for pr in problems:
             print("warning: " + pr, file=sys.stderr)
         return 0

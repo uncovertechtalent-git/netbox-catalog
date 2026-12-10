@@ -54,6 +54,27 @@ before it is written.
 Fails closed: no token, an unreadable NetBox, or a broken marker exits 1 and leaves the file unchanged.
 Records with no title or URL are skipped and reported.
 
+## Launcher (Heimdall)
+
+Heimdall has no API, so the launcher runs in three steps, each one readable before the next:
+
+```sh
+# 1. export the tiles (read-only)
+ssh nas 'docker exec -i -u abc -e HOME=/tmp heimdall php /app/www/artisan tinker' < heimdall/export.php \
+  | grep '^NBC-EXPORT:' > export.json
+# 2. plan: prints new, changed, retired and untouched tiles; nothing is written
+python3 netbox_catalog.py -c catalog.toml heimdall --export export.json
+# 3. write the apply script, snapshot Heimdall's app.sqlite, then run it (one transaction)
+python3 netbox_catalog.py -c catalog.toml heimdall --export export.json --php apply.php
+ssh nas 'docker exec -i -u abc -e HOME=/tmp heimdall php /app/www/artisan tinker' < apply.php
+```
+
+Generated tiles are the ones in the Heimdall tag `catalog` (created on the first run, not pinned, page
+`/tag/catalog`). Every other tile is hand-kept and never touched. On the first run, `[heimdall.adopt]` names
+existing tiles to take over (catalog title = Heimdall item id); later runs match tiles in the tag by title.
+A tile in the tag whose service left the catalog is soft-deleted. The plan travels into PHP as base64 JSON,
+so no catalog text is ever read as code.
+
 ## Config
 
 ```toml
@@ -70,6 +91,11 @@ file = "status.toml"
 
 [portal.rows.Files]   # page-only keys for one generated row, by catalog title
 log = "(?i)files"
+
+[heimdall]
+tag_slug = "catalog"
+[heimdall.adopt]      # first run only: catalog title = existing Heimdall item id
+Files = 7
 ```
 
 Use a NetBox user with view-only permissions and a token with writes disabled.

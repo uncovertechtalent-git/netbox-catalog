@@ -66,6 +66,50 @@ class Portal(unittest.TestCase):
             nc.render_portal("# BEGIN netbox-catalog apps\n", [], {})
 
 
+class Launcher(unittest.TestCase):
+    EXPORT = {"items": [
+        {"id": 0, "title": "app.dashboard", "url": "", "type": 1, "pinned": 0, "order": 0},
+        {"id": 7, "title": "old files", "url": "http://files-old.example.internal:8080", "type": 0, "pinned": 1, "order": 1},
+        {"id": 8, "title": "Bookmark", "url": "https://example.org", "type": 0, "pinned": 1, "order": 2},
+    ], "links": [{"item_id": 7, "tag_id": 0}, {"item_id": 8, "tag_id": 0}]}
+
+    def test_first_run_adopts_creates_and_leaves_bookmarks(self):
+        es, _ = entries()
+        plan, lines, problems = nc.heimdall_plan(es, self.EXPORT, {"adopt": {"Files": 7}})
+        self.assertEqual(plan["update"], [{"id": 7, "title": "Files", "url": "https://files.example.internal"}])
+        self.assertEqual([c["title"] for c in plan["create"]], ["DNS"])  # Dashboards has launcher false
+        self.assertEqual(plan["retire"], [])
+        self.assertIn("+ tag 'Catalog' (/tag/catalog)", lines)
+        self.assertIn("  untouched hand-kept tiles: 1", lines)
+        self.assertEqual(problems, [])
+
+    def test_second_run_matches_by_title_in_tag_and_retires(self):
+        es, _ = entries()
+        export = {"items": [
+            {"id": 9, "title": "Catalog", "url": "catalog", "type": 1, "pinned": 0, "order": 0},
+            {"id": 7, "title": "Files", "url": "https://files.example.internal", "type": 0, "pinned": 1, "order": 1},
+            {"id": 10, "title": "DNS", "url": "https://dns.example.internal", "type": 0, "pinned": 1, "order": 2},
+            {"id": 11, "title": "Gone", "url": "https://gone.example.internal", "type": 0, "pinned": 1, "order": 3},
+        ], "links": [{"item_id": i, "tag_id": 9} for i in (7, 10, 11)]}
+        plan, _, _ = nc.heimdall_plan(es, export, {})
+        self.assertEqual(sorted(plan["keep"]), [7, 10])
+        self.assertEqual(plan["update"] + plan["create"], [])
+        self.assertEqual(plan["retire"], [11])
+
+    def test_bad_adopt_id_creates_new_tile(self):
+        es, _ = entries()
+        plan, _, problems = nc.heimdall_plan(es, self.EXPORT, {"adopt": {"Files": 99}})
+        self.assertIn("Files", [c["title"] for c in plan["create"]])
+        self.assertTrue(problems)
+
+    def test_php_carries_plan_as_base64_only(self):
+        plan = {"tag": {"slug": "catalog", "title": "Catalog"}, "keep": [], "update": [],
+                "create": [{"title": "x'); DB::statement('drop table items'); //", "url": "https://x.example.internal"}], "retire": []}
+        php = nc.heimdall_php(plan, str(HERE.parent / "heimdall" / "apply.php.in"))
+        self.assertNotIn("drop table", php)
+        self.assertNotIn("__PLAN_B64__", php)
+
+
 class Cli(unittest.TestCase):
     def run_cli(self, *args, cwd):
         return subprocess.run([sys.executable, str(HERE.parent / "netbox_catalog.py"), *args],
