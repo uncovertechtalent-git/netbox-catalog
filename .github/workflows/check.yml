@@ -15,6 +15,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: unit tests (standard library only)
         run: python3 -m unittest discover -s tests -v
-      - name: no house names in the generic repo
+      - name: no private addresses or internal names in the generic repo
         run: |
-          ! grep -rnE '192\.168\.|lan\.scoetzee|scoetzee\.de' --exclude-dir=.git .
+          ! grep -rnE '(^|[^0-9])(10|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]+\.[0-9]+|\.lan\.' --exclude-dir=.git --exclude=check.yml .

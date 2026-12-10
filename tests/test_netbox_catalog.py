@@ -83,6 +83,19 @@ class Cli(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn('name = "Files"', (pathlib.Path(d) / "status.toml").read_text())
 
+    def test_catalog_command_prints_json(self):
+        r = self.run_cli("-c", str(FX / "catalog.toml"), "--from-json", str(FX / "services.json"), "catalog", cwd=FX)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([e["title"] for e in json.loads(r.stdout)], ["DNS", "Files", "Dashboards"])
+        self.assertIn("service 3", r.stderr)
+
+    def test_bad_config_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            (pathlib.Path(d) / "c.toml").write_text('[netbox]\nurl = "x"\nhosts = "not a table"\n[portal]\nrows = 1\n')
+            r = self.run_cli("-c", "c.toml", "--from-json", str(FX / "services.json"), "catalog", cwd=d)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("portal.rows", r.stderr)
+
     def test_no_token_fails_closed(self):
         with tempfile.TemporaryDirectory() as d:
             (pathlib.Path(d) / "catalog.toml").write_text((FX / "catalog.toml").read_text())
@@ -99,6 +112,38 @@ class Cli(unittest.TestCase):
             os.chmod(tf, 0o644)
             with self.assertRaises(nc.CatalogError):
                 nc.read_token({"netbox": {"token_file": str(tf)}})
+
+
+class Paging(unittest.TestCase):
+    def test_follows_next(self):
+        pages = {
+            "first": {"results": [{"id": 1}], "next": "https://nb.example.internal/api/ipam/services/?offset=1"},
+            "second": {"results": [{"id": 2}], "next": None},
+        }
+        seen = []
+
+        class Resp:
+            def __init__(self, body): self.body = json.dumps(body).encode()
+            def read(self, *a): return self.body
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+
+        def fake_urlopen(req, timeout):
+            url = req.full_url
+            seen.append(url)
+            return Resp(pages["second"] if "offset=1" in url else pages["first"])
+
+        orig = nc.urllib.request.urlopen
+        nc.urllib.request.urlopen = fake_urlopen
+        try:
+            os.environ["NETBOX_TOKEN"] = "t"
+            out = nc.fetch_services({"netbox": {"url": "https://nb.example.internal"}})
+        finally:
+            nc.urllib.request.urlopen = orig
+            os.environ.pop("NETBOX_TOKEN", None)
+        self.assertEqual([x["id"] for x in out], [1, 2])
+        self.assertEqual(len(seen), 2)
+        self.assertIn("tag=catalog", seen[0])
 
 
 if __name__ == "__main__":

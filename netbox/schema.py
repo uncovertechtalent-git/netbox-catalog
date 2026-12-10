@@ -3,6 +3,8 @@
     manage.py nbshell -c "exec(open('/tmp/schema.py').read())"
 
 Creates three choice sets, nine custom fields on ipam.service (group "Catalog") and the tag "catalog".
+Re-runs create what is missing and change nothing that exists: to change a choice set or a field after
+the first run, edit it in the NetBox UI.
 Owners (NetBox's own Owner model) are created by hand or by your own script.
 """
 from core.models import ObjectType

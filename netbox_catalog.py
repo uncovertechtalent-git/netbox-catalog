@@ -139,7 +139,10 @@ def portal_desc(e: dict) -> str:
     if e["auth"]:
         parts.append(AUTH_LABELS.get(e["auth"], e["auth"]))
     if e["backup_marker"] and e["backup_marker"] != "none":
-        parts.append("backup " + os.path.basename(os.path.dirname(e["backup_marker"])) if e["backup_marker"].endswith("LAST_OK") else "backup")
+        if e["backup_marker"].endswith("LAST_OK"):
+            parts.append("backup " + os.path.basename(os.path.dirname(e["backup_marker"])))
+        else:
+            parts.append("backup")
     return " · ".join(parts)
 
 
@@ -218,8 +221,13 @@ def write_atomic(path: str, text: str) -> None:
 def load_config(path: str) -> dict:
     with open(path, "rb") as fh:
         cfg = tomllib.load(fh)
-    if "netbox" not in cfg or "url" not in cfg["netbox"]:
+    if not isinstance(cfg.get("netbox"), dict) or not cfg["netbox"].get("url"):
         raise CatalogError("config needs [netbox] url")
+    for table in ("hosts", "portal"):
+        if not isinstance(cfg.get(table, {}), dict):
+            raise CatalogError(f"config: [{table}] must be a table")
+    if not isinstance(cfg.get("portal", {}).get("rows", {}), dict):
+        raise CatalogError("config: [portal.rows] must be a table")
     return cfg
 
 
@@ -270,7 +278,7 @@ def main(argv=None) -> int:
         for pr in problems:
             print("warning: " + pr, file=sys.stderr)
         return 0
-    except (CatalogError, OSError, KeyError, ValueError) as exc:
+    except (CatalogError, OSError, ValueError) as exc:
         print(f"netbox-catalog: {exc}", file=sys.stderr)
         return 1
 
