@@ -65,10 +65,12 @@ def fetch_services(cfg: dict) -> list[dict]:
     out: list[dict] = []
     while url:
         req = urllib.request.Request(url, headers={"Authorization": f"Token {tok}", "Accept": "application/json"})
-        with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 (URL from config)
+        with urllib.request.urlopen(req, timeout=20) as resp:  # noqa: S310 (config URL, or a next link checked against it)
             data = json.load(resp)
         out.extend(data["results"])
         url = data.get("next")
+        if url and not url.startswith(base + "/"):
+            raise CatalogError(f"paging link leaves the configured NetBox ({base}); token not sent")
     return out
 
 
@@ -110,6 +112,11 @@ def normalise(raw: list[dict], cfg: dict) -> tuple[list[dict], list[str]]:
             problems.append(f"service {s['id']} ({s.get('name')}): missing {', '.join(missing)}; skipped")
             continue
         entries.append(e)
+    seen: dict[str, int] = {}
+    for e in entries:
+        if e["title"] in seen:
+            problems.append(f"services {seen[e['title']]} and {e['id']} share the title {e['title']!r}; page keys apply to both")
+        seen.setdefault(e["title"], e["id"])
     entries.sort(key=lambda e: (TIER_ORDER.get(e["tier"], 9), e["title"].lower()))
     return entries, problems
 

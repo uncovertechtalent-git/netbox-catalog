@@ -6,6 +6,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).parent
 sys.path.insert(0, str(HERE.parent))
@@ -133,17 +134,21 @@ class Paging(unittest.TestCase):
             seen.append(url)
             return Resp(pages["second"] if "offset=1" in url else pages["first"])
 
-        orig = nc.urllib.request.urlopen
-        nc.urllib.request.urlopen = fake_urlopen
-        try:
-            os.environ["NETBOX_TOKEN"] = "t"
+        with mock.patch.object(nc.urllib.request, "urlopen", fake_urlopen), mock.patch.dict(os.environ, {"NETBOX_TOKEN": "t"}):
             out = nc.fetch_services({"netbox": {"url": "https://nb.example.internal"}})
-        finally:
-            nc.urllib.request.urlopen = orig
-            os.environ.pop("NETBOX_TOKEN", None)
         self.assertEqual([x["id"] for x in out], [1, 2])
         self.assertEqual(len(seen), 2)
         self.assertIn("tag=catalog", seen[0])
+
+    def test_foreign_next_link_refused(self):
+        class Resp:
+            def read(self, *a): return json.dumps({"results": [], "next": "https://evil.example.org/x"}).encode()
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+        with mock.patch.object(nc.urllib.request, "urlopen", lambda req, timeout: Resp()), \
+                mock.patch.dict(os.environ, {"NETBOX_TOKEN": "t"}):
+            with self.assertRaises(nc.CatalogError):
+                nc.fetch_services({"netbox": {"url": "https://nb.example.internal"}})
 
 
 if __name__ == "__main__":
